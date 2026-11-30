@@ -244,23 +244,48 @@ def hours_since(iso: str) -> float:
     return (now() - dt.datetime.fromisoformat(iso)).total_seconds() / 3600
 
 
+def ge_inputs(q: int, limit: int = 0) -> int:
+    """Fewest GE inputs to get quantity q into a buy offer (user's screenshot, 30 Nov): buttons +1 +10 +100 +1K
+    (one click each), +Lim (sets the 4-hour limit), or typing: click the box, the keys ("23k" works for
+    thousands), click away."""
+    if limit and q == limit:
+        return 1
+    clicks = q // 1000 + q % 1000 // 100 + q % 100 // 10 + q % 10
+    typed = 2 + len(str(q))
+    if q % 1000 == 0:
+        typed = min(typed, 2 + len(str(q // 1000)) + 1)
+    return min(clicks, typed)
+
+
+INPUT_WEIGHT = 35  # one GE input is worth a 1/35 (about 3 %) change of the size; keeps the rounding gentle
+
+
 def round_qty(q: int, limit: int, budget: float, price: float, step: int = 100) -> int:
-    """User preference: buy quantities in whole hundreds (or a multiple of `step`).
-    Nearest step, but never above the 4-hour buy limit or the cash allowed; below one step the
-    exact number is kept."""
-    if q < step:
-        return q
+    """Buy quantity that costs the fewest GE inputs without moving the size much. Starts from whole hundreds
+    (below 100: the number itself), never above the 4-hour limit or the cash, then looks within 11 % (15 % for
+    the limit) for a number that is cheaper to enter: 2,000 (two +1K clicks), 5k, the limit (+Lim), 20 (two +10).
+    `step` > 100 is for grind inputs that must stay a multiple of the recipe ratio: plain rounding."""
     cap = min(limit if limit > 0 else math.inf, budget // price)
-    r = round(q / step) * step
-    if r > cap:
-        r = q // step * step
-    if step == 100 and r >= 1000:  # snap to 1, 2 or 5 x 10^k when close (never past the cap)
-        e = 10 ** (len(str(int(r))) - 1)
-        near = min((m * e * k for m in (1, 2, 5) for k in (1, 10, 0.1) if m * e * k >= 1000),
-                   key=lambda v: abs(v - r))
-        if abs(near - r) <= 0.11 * near and near <= cap:  # 1,800/1,900 -> 2,000, 4,500/4,800 -> 5,000
-            r = int(near)
-    return int(r)
+    if q < step:
+        r = q
+    else:
+        r = round(q / step) * step
+        if r > cap:
+            r = q // step * step
+    if step != 100 or r < 10:
+        return int(r)
+    lim = int(limit) if limit and limit > 0 else 0
+    lo, hi = r / 1.11, r / 0.89
+    cands = {int(r)}
+    for k in range(1, 7):
+        m = 10 ** k
+        cands.update(range(-(-int(lo) // m) * m, int(hi) + 1, m))
+    if lim and abs(lim - r) <= 0.15 * lim:
+        cands.add(lim)
+    cands = [c for c in cands if 1 <= c <= cap]
+    if not cands:
+        return int(r)
+    return int(min(cands, key=lambda c: (ge_inputs(c, lim) + INPUT_WEIGHT * abs(c - r) / r, abs(c - r))))
 
 
 # ---------------- away (multi-day, set-and-forget) ----------------
@@ -420,6 +445,7 @@ def hours_until(t: dt.datetime, hhmm: str) -> float:
 
 def cmd_plan(args):
     s = load_state()
+    fp_start = ledger_fp(s)
     cfg = s["cfg"]
     t = now()
     saved_cfg = None
@@ -746,6 +772,14 @@ def cmd_plan(args):
                 s["orders"].append(o)
         s["plans"].append({"id": plan_id, "at": t.isoformat(), "prices_at": mk["fetched"], "map": pmap})
         s["plans"][-1]["snap"] = plan_snapshot(s, s["plans"][-1])
+        s["plans"][-1]["fp"] = ledger_fp(s)
+        if len(s["plans"]) >= 2 and s["plans"][-2].get("fp") == fp_start:
+            # nothing was recorded since the last plan: this is a re-run. Keep comparing against the plan
+            # the user last saw, or every badge turns into KEEP and the CHANGE colours vanish
+            prev_ = s["plans"][-2]
+            base_ = prev_.get("base") or (s["plans"][-3]["id"] if len(s["plans"]) >= 3 else None)
+            if base_:
+                s["plans"][-1]["base"] = base_
         if saved_cfg:
             cfg.update(saved_cfg)  # the check-in gap applies to this plan only
         save_state(s)
@@ -865,13 +899,23 @@ def plan_snapshot(s, plan) -> list[dict]:
             for r in plan_rows(s, plan) if r["verb"] != "ABORT" and r.get("price") is not None]
 
 
+def ledger_fp(s) -> str:
+    """Fingerprint of the records a plan reads: open/closed offers, fills, holdings and cash."""
+    import hashlib
+    parts = [[o["id"], o["status"], o["price"], o["qty"], filled(o), o.get("slot")] for o in s["orders"]]
+    parts.append(sorted([k, h["qty"]] for k, h in s["holdings"].items() if h["qty"] > 0))
+    parts.append(round(s["cash"]))
+    return hashlib.sha1(json.dumps(parts, sort_keys=True).encode()).hexdigest()[:12]
+
+
 def mark_changes(s, plan, rows) -> None:
     """Flag every row that deviates from the previous report: price, quantity, cancelled, or a
     different offer in the slot. Adds row["changes"] = [{"what", "from", "to"}]."""
     i = next((k for k, p in enumerate(s["plans"]) if p["id"] == plan["id"]), None)
     if not i:
         return
-    prev = plan_snapshot(s, s["plans"][i - 1])
+    base = next((p for p in s["plans"] if p["id"] == plan.get("base")), None)  # re-run: keep the plan the user last saw
+    prev = plan_snapshot(s, base or s["plans"][i - 1])
     by_oid = {p["oid"]: p for p in prev}
     for r in rows:
         ch = []

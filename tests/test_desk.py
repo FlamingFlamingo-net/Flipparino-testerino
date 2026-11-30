@@ -168,11 +168,12 @@ class QtyRoundingTests(unittest.TestCase):
     def test_caps_round_down(self):
         # nearest is 3,500 but cash only covers 3,487 -> 3,400 (not near a 1/2/5 number, so no snapping)
         self.assertEqual(desk.round_qty(3_487, 0, 13_950_000, 4_000), 3_400)
-        self.assertEqual(desk.round_qty(2_187, 0, 12_500_000, 5_715), 2_000)  # 2,100 is within 5% of 2,000: snaps down
+        self.assertEqual(desk.round_qty(2_187, 0, 12_500_000, 5_715), 2_100)  # 3 clicks, 2,000 would save only 1
         self.assertEqual(desk.round_qty(150, 100, 1e9, 1), 100)  # never above the buy limit
 
     def test_small_kept_exact(self):
-        self.assertEqual(desk.round_qty(17, 1_000, 1e9, 722_347), 17)
+        self.assertEqual(desk.round_qty(7, 1_000, 1e9, 722_347), 7)     # under 10: exact
+        self.assertEqual(desk.round_qty(17, 1_000, 1e9, 722_347), 17)   # 15% from 20: typed as it is
 
     def test_process_step(self):
         self.assertEqual(desk.round_qty(1_390, 5_000, 1e9, 20_000, step=300), 1_500)
@@ -706,7 +707,7 @@ class RoundNumberTests(unittest.TestCase):
 
     def test_far_from_round_number_stays_in_hundreds(self):
         self.assertEqual(desk.round_qty(6_038, 10_000, 1e9, 2_070), 6_000)
-        self.assertEqual(desk.round_qty(7_400, 10_000, 1e9, 2_070), 7_400)
+        self.assertEqual(desk.round_qty(7_400, 10_000, 1e9, 2_070), 7_000)  # "7k" is 4 inputs, 7,400 is 6
 
 
 class MergeSellsTests(unittest.TestCase):
@@ -780,7 +781,7 @@ class KeepAfterLoadingTests(LedgerCase):
         self.assertEqual(desk.round_qty(1_900, 10_000, 1e9, 2_499), 2_000)
         self.assertEqual(desk.round_qty(4_800, 10_000, 1e9, 1_223), 5_000)
         self.assertEqual(desk.round_qty(1_800, 10_000, 1e9, 2_453), 2_000)  # user: 1,800 should be 2k
-        self.assertEqual(desk.round_qty(4_500, 10_000, 1e9, 1_223), 5_000)
+        self.assertEqual(desk.round_qty(4_500, 10_000, 1e9, 1_223), 4_500)  # 11 % away saves nothing: stays
         self.assertEqual(desk.round_qty(1_900, 1_900, 1e9, 2_499), 1_900)   # buy limit still wins
         self.assertEqual(desk.round_qty(3_300, 10_000, 1e9, 1_222), 3_300)  # not near 1/2/5: unchanged
 
@@ -826,3 +827,56 @@ class CoolingOffTests(unittest.TestCase):
         for r in s["realized"]:
             r["at"] = (desk.now() - dt.timedelta(days=30)).isoformat()
         self.assertIsNone(desk.cooling_off(s, "Vital spark"))
+
+
+class RerunKeepsChangesTests(unittest.TestCase):
+    def _state(self):
+        o = {"id": "T1", "status": "open", "price": 100, "qty": 5, "fills": [], "slot": 1}
+        return {"orders": [o], "holdings": {"1": {"qty": 3, "cost": 300}}, "cash": 1_000.4}
+
+    def test_fingerprint_changes_only_when_records_change(self):
+        s = self._state()
+        a = desk.ledger_fp(s)
+        self.assertEqual(a, desk.ledger_fp(self._state()))
+        s["orders"][0]["fills"].append({"qty": 1, "price": 100})
+        self.assertNotEqual(a, desk.ledger_fp(s))
+
+    def test_rerun_compares_against_the_plan_the_user_saw(self):
+        s = self._state()
+        rows = [{"slot": 2, "oid": "T9", "item": "X", "side": "buy", "verb": "BUY", "price": 5, "of": 1, "state": "open"}]
+        s["plans"] = [{"id": "p0", "snap": []}, {"id": "p1", "snap": [{"slot": 1, "oid": "T1", "item": "Y", "side": "sell",
+                      "price": 100, "of": 5, "verb": "KEEP"}]}, {"id": "p2", "snap": [], "base": "p0"}]
+        desk.mark_changes(s, s["plans"][2], rows)
+        self.assertEqual(rows[0]["changes"][0]["what"], "new")        # still flagged against p0
+        rows2 = [dict(rows[0])]
+        rows2[0].pop("changes", None)
+        s["plans"][2].pop("base")
+        s["plans"][1]["snap"] = [{"slot": 2, "oid": "T9", "item": "X", "side": "buy", "price": 5, "of": 1, "verb": "BUY"}]
+        desk.mark_changes(s, s["plans"][2], rows2)
+        self.assertNotIn("changes", rows2[0])                            # without the base, it all looks like KEEP
+
+
+    def test_close_to_the_buy_limit_snaps_to_the_limit(self):
+        self.assertEqual(desk.round_qty(23_100, 25_000, 1e9, 941), 25_000)   # user: one click on "buy limit"
+        self.assertEqual(desk.round_qty(9_500, 10_000, 1e9, 1_243), 10_000)
+        self.assertEqual(desk.round_qty(9_000, 10_000, 1e9, 1_243), 9_000)   # "9k" is 4 inputs, 11 % up is not worth it
+        self.assertEqual(desk.round_qty(23_100, 25_000, 21_800_000, 941), 23_000)  # cash can't cover the limit: type "23k"
+        self.assertEqual(desk.round_qty(15_000, 25_000, 1e9, 941), 15_000)         # not close: unchanged
+
+    def test_small_quantities_go_in_tens(self):
+        self.assertEqual(desk.round_qty(19, 300, 1e9, 330_220), 20)    # user: +10 twice, not typing
+        self.assertEqual(desk.round_qty(31, 300, 1e9, 330_220), 31)    # 3 clicks vs 4 typed: not worth moving
+        self.assertEqual(desk.round_qty(43, 100, 1e9, 109_710), 43)    # 4 clicks of +10 is no better than typing
+        self.assertEqual(desk.round_qty(68, 100, 1e9, 109_710), 68)    # 70 would be 7 clicks: type it, keep exact
+        self.assertEqual(desk.round_qty(8, 100, 1e9, 1_000_000), 8)    # under 10 stays exact
+        self.assertEqual(desk.round_qty(19, 300, 6_400_000, 330_220), 19)  # cash covers 19, not 20: never above the cash
+
+
+class GeInputsTests(unittest.TestCase):
+    def test_input_counts_follow_the_ge_buttons(self):
+        self.assertEqual(desk.ge_inputs(25_000, 25_000), 1)    # +Lim
+        self.assertEqual(desk.ge_inputs(2_000, 10_000), 2)     # +1K, +1K
+        self.assertEqual(desk.ge_inputs(5_000, 10_000), 4)     # type "5k" beats five +1K clicks
+        self.assertEqual(desk.ge_inputs(23_100, 25_000), 7)    # click box, 5 keys, click away
+        self.assertEqual(desk.ge_inputs(20), 2)                # +10, +10
+        self.assertEqual(desk.ge_inputs(70), 4)                # typing beats 7 clicks
