@@ -70,7 +70,7 @@ def report(s: dict, end: dt.datetime) -> tuple[str, dict]:
     held = sum(h["cost"] for h in s["holdings"].values() if h["qty"] > 0)
     buys = sum(desk.remaining(o) * o["price"] for o in desk.open_orders(s) if o["side"] == "buy"
                and o.get("strategy") != "machine")
-    total = cash + held + buys
+    total = cash + held  # open buy offers are still inside `cash` until they fill: adding them double counts (fixed 1 Dec)
     prev_file = None
     wk = Path(desk.LEDGER) / "weekly"
     prevs = sorted(wk.glob("week-*.json")) if wk.exists() else []
@@ -78,10 +78,10 @@ def report(s: dict, end: dt.datetime) -> tuple[str, dict]:
     prev = json.loads(prevs[-1].read_text(encoding="utf-8")) if prevs else None
     L += ["", "## Money"]
     L.append(f"- Total money now **{total / 1e6:,.1f}m**: cash {cash / 1e6:,.1f}m, items held at cost {held / 1e6:,.1f}m, "
-             f"tied in buy offers {buys / 1e6:,.1f}m. Idle cash is {100 * cash / total:.0f}% of the total.")
+             f"the open buy offers on the ledger tie up {buys / 1e6:,.1f}m of that cash.")
     if prev:
-        L.append(f"- Last report ({prev['end'][:10]}): total {prev['total'] / 1e6:,.1f}m, realised {prev['realised_total'] / 1e6:,.1f}m. "
-                 f"Total money moved **{m(total - prev['total'])}** (includes any deposits).")
+        L.append(f"- Last report ({prev['end'][:10]}): realised {prev['realised_total'] / 1e6:,.1f}m. "
+                 f"Realised profit grew **{m(sum(r['profit'] for r in s['realized']) - prev['realised_total'])}** since then.")
     realised_total = sum(r["profit"] for r in s["realized"])
     L.append(f"- Realised profit since the start: {realised_total / 1e6:,.1f}m ({100 * realised_total / cap:.1f}% on {cap / 1e6:.0f}m).")
 
@@ -111,6 +111,25 @@ def report(s: dict, end: dt.datetime) -> tuple[str, dict]:
                 f"{i} {q:,}" for kind in bank.values() for i, q in kind.items()) + ".")
     else:
         L.append("- No machine week was recorded for this period.")
+    col = ms.get("collected")
+    if col and start < dt.datetime.fromisoformat(col["at"]) <= end + dt.timedelta(hours=6):
+        L += ["", "**After the load (what you reported)**"]
+        nb = {i: q for kind in (ms.get("week") or {}).get("bank", {}).values() for i, q in kind.items()}
+        use = []
+        for i, was in col["prev_bank"].items():
+            if i in nb:
+                used = was + col["bought"].get(i, 0) - nb[i]
+                use.append(f"{i}: {was:,} + bought {col['bought'].get(i, 0):,} - left {nb[i]:,} = **{used:,} went into the machines**")
+        L += ["- " + u for u in use]
+        for name, v in col["items"].items():
+            if name.startswith("Coins"):
+                L.append(f"- Came out: **{v['qty'] / 1e6:.1f}m gold** (alchemiser). Not in the ledger, and the {col['prev_bank'].get('Water battlestaff', 0) - nb.get('Water battlestaff', 0):,} "
+                         "battlestaffs it used were bought outside the flipping cash.")
+            elif v.get("low"):
+                L.append(f"- Came out: **{v['qty']:,} {name}**, worth about {v['qty'] * v['low'] / 1e6:.1f}m to {v['qty'] * v['high'] / 1e6:.1f}m "
+                         f"(live {v['low']:,} to {v['high']:,} each, before tax; not sold yet, not in the ledger).")
+            else:
+                L.append(f"- Came out: {v['qty']:,} {name}" + (" (unconfirmed: check the stack)." if v.get("unconfirmed") else "."))
     rep_f = Path(desk.LEDGER) / "machines.json"
     if rep_f.exists():
         mr = json.loads(rep_f.read_text(encoding="utf-8")).get("machines", {})
