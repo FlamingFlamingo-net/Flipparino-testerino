@@ -880,3 +880,31 @@ class GeInputsTests(unittest.TestCase):
         self.assertEqual(desk.ge_inputs(23_100, 25_000), 7)    # click box, 5 keys, click away
         self.assertEqual(desk.ge_inputs(20), 2)                # +10, +10
         self.assertEqual(desk.ge_inputs(70), 4)                # typing beats 7 clicks
+
+
+class MistakeCheckTests(unittest.TestCase):
+    def _o(self, side, price, qty=7, told=3_401_798, tq=7, sell=3_497_809):
+        return {"side": side, "name": "Torn grimoire page", "price": price, "qty": qty, "told_price": told,
+                "told_qty": tq, "target_sell": sell, "log": []}
+
+    def test_buy_at_the_sell_price_is_flagged(self):
+        m = desk.mistakes(self._o("buy", 3_497_809))
+        self.assertEqual(len(m), 1)
+        self.assertIn("SELL price", m[0])
+
+    def test_a_better_price_or_a_smaller_size_is_not_a_mistake(self):
+        self.assertEqual(desk.mistakes(self._o("buy", 3_390_000)), [])
+        self.assertEqual(desk.mistakes(self._o("buy", 3_401_798, qty=3)), [])
+
+    def test_sell_below_the_plan_and_a_bigger_size_are_flagged(self):
+        self.assertEqual(len(desk.mistakes(self._o("sell", 3_300_000, told=3_497_809))), 1)
+        self.assertEqual(len(desk.mistakes(self._o("buy", 3_401_798, qty=20))), 1)
+
+    def test_a_planned_reprice_counts_as_told(self):
+        o = self._o("sell", 3_480_000, told=3_497_809)
+        o["log"] = [{"action": "reprice", "price": 3_480_000, "was": 3_497_809}]
+        self.assertEqual(desk.mistakes(o), [])
+
+    def test_old_orders_without_told_values_are_skipped(self):
+        o = self._o("buy", 3_497_809); o.pop("told_price")
+        self.assertEqual(desk.mistakes(o), [])

@@ -1065,7 +1065,39 @@ def new_order(s, side, it, qty, price, strategy):
     s["next_id"] += 1
     return {"id": oid, "side": side, "item_id": it["id"], "name": it["name"], "qty": int(qty),
             "price": int(price), "fills": [], "status": "open", "placed": now().isoformat(),
-            "strategy": strategy}
+            "strategy": strategy, "told_price": int(price), "told_qty": int(qty)}
+
+
+def mistakes(o) -> list[str]:
+    """What the USER entered in the GE that costs money and differs from what the desk told them: a buy above
+    the told price, a sell below it, a bigger size, or the sell price typed into a buy. Shown as red in chat."""
+    out = []
+    told = {o.get("told_price")} | {e.get(k) for e in o.get("log", []) if e.get("action") == "reprice" for k in ("price", "was")}
+    told = {int(p) for p in told if p}
+    if not told:
+        return out  # older order: we never stored what the user was told
+    price, name = o["price"], o["name"]
+    if o["side"] == "buy":
+        hi = max(told)
+        if o.get("target_sell") and price == o["target_sell"] and hi != o["target_sell"]:
+            out.append(f"{name}: you BOUGHT at {price:,}, which is the SELL price. Planned {hi:,}.")
+        elif price > hi * 1.005:
+            out.append(f"{name}: bought at {price:,}, {100 * (price / hi - 1):.1f}% above the planned {hi:,} "
+                       f"(costs about {(price - hi) * o['qty']:,.0f} gp).")
+    else:
+        lo = min(told)
+        if price < lo * 0.995:
+            out.append(f"{name}: sold at {price:,}, {100 * (1 - price / lo):.1f}% below the planned {lo:,} "
+                       f"(costs about {(lo - price) * o['qty']:,.0f} gp).")
+    tq = o.get("told_qty")
+    if tq and o["qty"] > tq * 1.05:
+        out.append(f"{name}: quantity {o['qty']:,} is bigger than the planned {tq:,}.")
+    return out
+
+
+def print_mistakes(o) -> None:
+    for m_ in mistakes(o):
+        print(f"RED CHECK: {m_}")
 
 
 STATS: dict = {}
@@ -1210,6 +1242,9 @@ def cmd_fill(a):
         sys.exit(f"Bad quantity {q}: {gp(filled(o))}/{gp(o['qty'])} already filled.")
     if q:
         apply_fill(s, o, q, a.price if a.price is not None else o["price"])
+        if a.price is not None:
+            tmp = dict(o, price=a.price)
+            print_mistakes(tmp)
     if a.close and o["status"] == "open":
         o["status"] = "cancelled"
         o["closed"] = now().isoformat()
@@ -1250,6 +1285,7 @@ def cmd_edit(a):
     o.setdefault("log", []).append({"at": now().isoformat(), "action": "edit", "price": o["price"], "qty": o["qty"]})
     save_state(s)
     print(f"{o['id']} {o['side']} {o['name']}: now {gp(o['qty'])} @ {gp(o['price'])} ({gp(filled(o))} filled).")
+    print_mistakes(o)
 
 
 def cmd_cancel(a):
