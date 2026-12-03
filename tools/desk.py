@@ -44,13 +44,15 @@ DEFAULT_CFG = {
     "dip_z": 1.5,
     "min_price": 100, "min_flow": 500, "candidates": 80,
     "max_item_share": 0.25,   # never put more than 25 % of capital in one item
-    "min_conf": 0.5, "min_profit": 50_000, "max_dips": 2,
+    "min_conf": 0.5, "min_profit": 250_000, "max_dips": 2,
     "min_roi": 0.005,         # ≥ 0.5 % after tax: thinner margins vanish with any price move
     "min_slot_hours": 6,      # ranking = profit per slot-hour; faster than this doesn't free a slot sooner
     "stale_hours": 10,        # an offer older than this gets re-priced or aborted
     "watchlist": rm.DEFAULT_WATCHLIST,
     "blacklist": [],          # items the user won't trade (e.g. being removed from the game)
     "max_price": 50_000_000,  # user: no high-value items / combat gear unless very safe
+    "cheap_price": 1_000,     # items under this price (gp each) ...
+    "cheap_min_roi": 0.04,    # ... need this margin after tax (Blood rune 262 -> 277 became 1 gp after a tick)
     "deep_gp": 500_000_000,   # watching mode: an unflagged market trading this much gold a day ...
     "deep_mult": 2.0,         # ... is sized for a window this many times longer (bigger trades)
 }

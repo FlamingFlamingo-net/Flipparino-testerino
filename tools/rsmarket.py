@@ -173,6 +173,8 @@ def series_stats(points, rate: float, name: str = "") -> dict | None:
         "mean7": statistics.fmean(mids),
         "sd7": statistics.stdev(mids),
         "avg_high7": statistics.fmean(p["avgHighPrice"] for p in both),
+        # calm sell level: median hourly high of the last 6 hours (a one-off spike in the top of the range can't set it)
+        "high6": statistics.median(p["avgHighPrice"] for p in both[-6:]),
         "ch24": statistics.fmean(mids[-24:]) / statistics.fmean(mids) - 1,
         "ch6h": statistics.fmean(recent) / statistics.fmean(prev) - 1 if prev else 0.0,
         "lowflow": sum(p.get("lowPriceVolume") or 0 for p in pts) / days,    # instant-sells/day -> fills our buys
@@ -272,11 +274,15 @@ def suggest(it, st, cfg, budget, watch=False) -> list[dict]:
     out = []
 
     def push(strategy, b, s_, extra=()):
+        if strategy == "spread" and st.get("high6"):
+            s_ = min(s_, math.floor(st["high6"]) - 1)  # plan the sell from the calm level, not the top of the range
         profit = net_sell(s_, cfg["tax_rate"], it["name"]) - b
         qty = (math.floor(min(limit, budget / b, cfg["capture"] * flow * hold * deep_mult(cfg, b, flow, flags)))
                if b > 0 else 0)
         if profit <= 0 or qty < 1 or profit / b < cfg.get("min_roi", 0):
             return
+        if b < cfg.get("cheap_price", 1000) and profit / b < cfg.get("cheap_min_roi", 0.04):
+            return  # cheap items: the 2 % tax and one tick are a big share of the margin
         fl = flags + list(extra)
         if it.get("highalch") and b <= it["highalch"] * 1.1:
             fl.append("alch floor")

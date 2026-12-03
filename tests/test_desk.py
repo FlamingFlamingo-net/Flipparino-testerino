@@ -68,6 +68,8 @@ class LedgerCase(unittest.TestCase):
                        rm.get_json, desk._item_ids, mc.analyse, desk.now)
         desk.LEDGER = self.tmp / "ledger"
         desk.STATE = desk.LEDGER / "state.json"
+        self._min_profit = desk.DEFAULT_CFG["min_profit"]
+        desk.DEFAULT_CFG["min_profit"] = 50_000  # ledger-mechanics tests use tiny toy markets; the real 250k has its own test
         self.mk = market(
             item(1, "Bones", 1_000, 1_100, 10_000),
             item(2, "Speedy whirligig shell", 20_000, 21_000, 5_000),
@@ -94,6 +96,7 @@ class LedgerCase(unittest.TestCase):
         (desk.LEDGER, desk.STATE, rm.load_market, rm.load_series, rm.load_series30,
          rm.get_json, desk._item_ids, mc.analyse, desk.now) = self._saved
         mc.DEFAULT_SCHEDULE = self._sched
+        desk.DEFAULT_CFG["min_profit"] = self._min_profit
         mc.MACHINES["alch"].update(self._alch)
         shutil.rmtree(self.tmp, ignore_errors=True)
 
@@ -908,3 +911,32 @@ class MistakeCheckTests(unittest.TestCase):
     def test_old_orders_without_told_values_are_skipped(self):
         o = self._o("buy", 3_497_809); o.pop("told_price")
         self.assertEqual(desk.mistakes(o), [])
+
+
+_REAL_MIN_PROFIT = desk.DEFAULT_CFG["min_profit"]
+
+
+class ThinPlanTests(unittest.TestCase):
+    _min_profit_default = _REAL_MIN_PROFIT
+
+    def _suggest(self, buy_low, high, high6, **cfg_over):
+        cfg = {"tax_rate": 0.02, "hold_hours": 2, "capture": 0.1, "min_roi": 0.005, "dip_z": 9, "min_slot_hours": 1}
+        cfg.update(cfg_over)
+        it = {"id": 1, "name": "Blood rune", "low": buy_low, "l1": buy_low, "l24": buy_low, "high": high, "h1": high,
+              "h24": high, "limit": 25_000, "lv24": 500_000, "hv24": 500_000, "lowTime": 2_000_000_000, "highTime": 2_000_000_000}
+        st = {"vw_low24": buy_low, "vw_high24": high, "lowflow": 500_000, "highflow": 500_000, "cons": 1.0, "ch24": 0.0,
+              "mean7": buy_low, "sd7": 0, "avg_high7": high, "ch6h": 0.0, "jumpy": False, "high6": high6}
+        return rm.suggest(it, st, cfg, 5_000_000)
+
+    def test_sell_is_planned_from_the_calm_level(self):
+        a = self._suggest(1_000, 1_100, 1_100)
+        b = self._suggest(1_000, 1_100, 1_050)
+        self.assertGreater(a[0]["sell"], b[0]["sell"])
+        self.assertLessEqual(b[0]["sell"], 1_049)
+
+    def test_cheap_items_need_a_real_margin(self):
+        self.assertEqual(self._suggest(261, 278, 270), [])          # Blood rune: +3 gp after tax is not enough
+        self.assertTrue(self._suggest(200, 230, 230))                # 15 % gap passes
+
+    def test_min_profit_is_250k(self):
+        self.assertEqual(self._min_profit_default, 250_000)
