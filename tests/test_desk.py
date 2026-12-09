@@ -940,3 +940,13 @@ class ThinPlanTests(unittest.TestCase):
 
     def test_min_profit_is_250k(self):
         self.assertEqual(self._min_profit_default, 250_000)
+
+
+class OwnSupplyTests(unittest.TestCase):
+    def test_own_supply_is_never_bought(self):
+        s = {"machines": {"setup": {"plank": 2}, "own": ["plank"], "reserve": {}, "keep": {"plank": 15000}}}
+        w = {"targets": [{"machine": "High capacity plank maker", "kind": "plank", "item": "Mahogany logs", "qty": 13400}],
+             "bank": {"plank": {"Mahogany logs": 100}}, "bought": {}, "refill": "2026-12-15T18:00:00-06:00"}
+        self.assertEqual(desk.machine_left(s, w, "Mahogany logs"), 0)
+        s["machines"]["own"] = []
+        self.assertGreater(desk.machine_left(s, w, "Mahogany logs"), 0)

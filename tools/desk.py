@@ -181,6 +181,8 @@ def machine_left(s, w, name) -> int:
     if not x:
         return 0
     kind = x["kind"]
+    if kind in machine_state(s).get("own", []):  # the user loads their own supply (woodcutting logs): never buy it
+        return 0
     res = machine_state(s).get("reserve", {})
     target = res.get(name if kind == SUPPLY else kind)
     bank = w.get("bank", {}).get(kind, {})
@@ -1418,6 +1420,12 @@ def cmd_machines(a):
         kind, q = spec.split("=", 1)
         kind = {"nature": "Nature rune", "charges": mc.DC}.get(kind, kind)
         m.setdefault("reserve", {})[kind] = gp_arg(q)
+    for kind in getattr(a, "own", None) or []:  # the user supplies this kind themselves: --own plank (--own -plank to undo)
+        own = m.setdefault("own", [])
+        if kind.startswith("-"):
+            if kind[1:] in own: own.remove(kind[1:])
+        elif kind not in own:
+            own.append(kind)
     for spec in getattr(a, "keep", None) or []:  # stock to KEEP in the bank after loading: --keep plank=15000
         kind, q = spec.split("=", 1)
         m.setdefault("keep", {})[kind] = gp_arg(q)
@@ -1620,6 +1628,8 @@ def main():
     p.add_argument("--pick", action="append", help='choose the week\'s item, e.g. --pick alch="Water battlestaff"')
     p.add_argument("--reserve", action="append",
                    help="stock to have when loading the machines, e.g. --reserve alch=10000 / nature=100k / charges=1000")
+    p.add_argument("--own", action="append",
+                   help="the machine kind is loaded from your own supply, so the planner never buys it, e.g. --own plank")
     p.add_argument("--keep", action="append",
                    help="stock to keep in the bank AFTER loading (on top of what the machines take), e.g. --keep plank=15000")
     p.set_defaults(fn=cmd_machines)
