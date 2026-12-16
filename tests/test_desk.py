@@ -950,3 +950,12 @@ class OwnSupplyTests(unittest.TestCase):
         self.assertEqual(desk.machine_left(s, w, "Mahogany logs"), 0)
         s["machines"]["own"] = []
         self.assertGreater(desk.machine_left(s, w, "Mahogany logs"), 0)
+
+
+class WeeklyOwnSupplyTests(unittest.TestCase):
+    def test_report_table_skips_own_supply_rows(self):
+        m = {"own": ["plank"]}
+        w = {"targets": [{"kind": "plank", "item": "Eternal magic logs", "qty": 13400},
+                         {"kind": "supply", "item": "Nature rune", "qty": 2520}]}
+        self.assertEqual([t["item"] for t in desk.bought_targets(m, w)], ["Nature rune"])
+        self.assertEqual(len(desk.bought_targets({}, w)), 2)

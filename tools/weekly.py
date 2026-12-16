@@ -101,7 +101,7 @@ def report(s: dict, end: dt.datetime) -> tuple[str, dict]:
     if wk_machine:
         L.append(f"- **Spent on machine inputs: {wk_machine.get('spent', 0) / 1e6:.1f}m** (separate machine pot).")
         L += ["", "| Input | Target | Bought | Left |", "|---|---|---|---|"]
-        for t in wk_machine.get("targets", []):
+        for t in desk.bought_targets(ms, wk_machine):
             b = wk_machine.get("bought", {}).get(t["item"], 0)
             L.append(f"| {t['item']} | {t['qty']:,} | {b:,} | {max(t['qty'] - b, 0):,} |")
         bank = wk_machine.get("bank")

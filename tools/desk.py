@@ -128,6 +128,12 @@ def machine_state(s) -> dict:
     return m
 
 
+def bought_targets(m, week) -> list:
+    """The week's shopping-list rows, minus kinds the user loads from their own supply (never bought)."""
+    own = m.get("own", [])
+    return [t for t in week.get("targets", []) if t.get("kind") not in own]
+
+
 def machine_week(s, t, force=False) -> dict:
     """This week's shopping list (computed once per week, the first time it's needed)."""
     m = machine_state(s)
