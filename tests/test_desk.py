@@ -959,3 +959,18 @@ class WeeklyOwnSupplyTests(unittest.TestCase):
                          {"kind": "supply", "item": "Nature rune", "qty": 2520}]}
         self.assertEqual([t["item"] for t in desk.bought_targets(m, w)], ["Nature rune"])
         self.assertEqual(len(desk.bought_targets({}, w)), 2)
+
+
+class RefreshHelperTests(LedgerCase):
+    def test_prep_backs_up_the_ledger_and_wrap_prints_totals(self):
+        import io, contextlib, argparse
+        s = desk.load_state(); desk.save_state(s)
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            desk.cmd_prep(argparse.Namespace(tag="x"))
+        self.assertTrue(list((desk.LEDGER / "backups").glob("state-before-x-*.json")))
+        self.assertIn("Open orders", buf.getvalue())
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            desk.cmd_wrap(argparse.Namespace())
+        self.assertIn("Total profit", buf.getvalue())

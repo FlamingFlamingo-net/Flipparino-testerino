@@ -1596,6 +1596,29 @@ def cmd_status(_a):
             print(f"  {n}) {o['id']} {o['side']} {o['name']} {gp(filled(o))}/{gp(o['qty'])} @ {gp(o['price'])} [{o['status']}]")
 
 
+def cmd_prep(a):
+    """Start of a refresh: back up the ledger, then print the time, status and the open orders by id and slot."""
+    LEDGER.mkdir(exist_ok=True)
+    (LEDGER / "backups").mkdir(exist_ok=True)
+    stamp = now().strftime("%H%M%S")
+    if STATE.exists():
+        shutil.copy(STATE, LEDGER / "backups" / f"state-before-{a.tag}-{stamp}.json")
+    print(now().strftime("%a %H:%M"))
+    cmd_status(a)
+    s = load_state()
+    print("Open orders (id, slot, side, item, filled/qty, price):")
+    for o in open_orders(s):
+        print(f"  {o['id']} slot {o.get('slot')} {o['side']} {o['name']} {gp(filled(o))}/{gp(o['qty'])} @ {gp(o['price'])}")
+
+
+def cmd_wrap(_a):
+    """End of a refresh: the totals lines and the Mahogany plank price (the 1,200+ sell signal)."""
+    cmd_totals(_a)
+    it = (rm.load_market()["by_name"]).get("Mahogany plank")
+    if it:
+        print(f"plank {it['low']} {it['high']}")
+
+
 def gp_arg(v: str) -> int:
     v = v.lower().replace(",", "").replace("_", "")
     mult = {"k": 1e3, "m": 1e6, "b": 1e9}.get(v[-1], 1)
@@ -1627,6 +1650,9 @@ def main():
     p.add_argument("cost_each", type=gp_arg); p.set_defaults(fn=cmd_holding)
     sub.add_parser("widget").set_defaults(fn=cmd_widget)
     sub.add_parser("totals").set_defaults(fn=cmd_totals)
+    p = sub.add_parser("prep", help="start of a refresh: back up the ledger and print status + open orders")
+    p.add_argument("--tag", default="refresh"); p.set_defaults(fn=cmd_prep)
+    sub.add_parser("wrap", help="end of a refresh: totals and the plank price").set_defaults(fn=cmd_wrap)
     p = sub.add_parser("machines"); p.add_argument("--refresh", action="store_true"); p.add_argument("--setup")
     p.add_argument("--loaded", action="append",
                    help='inside the machines, e.g. --loaded alch="Water battlestaff=10000@2026-10-27T18:00"')
