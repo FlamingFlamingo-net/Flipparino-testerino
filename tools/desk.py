@@ -872,6 +872,21 @@ def plan_rows(s, plan) -> list[dict]:
     return rows
 
 
+def fill_totals(s, rows):
+    """Every card shows its GE total (qty x price; sells after tax), kept for KEEP/finished rows too,
+    plus the total of the sell that follows a buy (`then_total`)."""
+    rate = s["cfg"]["tax_rate"]
+    for r in rows:
+        side = r.get("side") or (r.get("verb") or "").lower()
+        if side not in ("buy", "sell"):
+            continue
+        if r.get("ge_total") is None and r.get("qty") is not None and r.get("price") is not None:
+            r["ge_total"] = rm.ge_screen_total(side, r["qty"], r["price"], rate, r.get("item", ""))
+        q = r.get("of") or r.get("qty")
+        if side == "buy" and r.get("then_sell") and q:
+            r["then_total"] = rm.ge_screen_total("sell", q, r["then_sell"], rate, r.get("item", ""))
+
+
 def estimate(s, o, qty=None, price=None):
     """Estimated profit for an offer card: buys use the plan's estimate (or then-sell minus tax and
     cost), sells use the held cost. Finished sells show what was actually made. None = no estimate."""
@@ -972,6 +987,7 @@ def board_data(s, plan, live: bool = False) -> dict:
             elif r_.get("state") == "cancelled":
                 r_["note"] = "closed, replaced by the offer below" if r_["verb"] == "CHANGE" else "closed"
         rows.sort(key=lambda r_: (r_.get("slot") or 99, r_["state"] == "open"))
+    fill_totals(s, rows)
     mark_changes(s, plan, rows)
     real = sum(x["profit"] for x in s["realized"])
     data = {

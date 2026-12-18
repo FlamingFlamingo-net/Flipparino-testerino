@@ -206,17 +206,17 @@ function entry(r, open, card) {
       const d = price - r.was_price;
       sub.append(h('s', null, n0(r.was_price)), ' ', h('b', 'zd', `${d < 0 ? '−' : '+'}${n0(Math.abs(d))} each`));
     } else if (opts.was != null) sub.append(h('s', null, n0(opts.was)));
-    if (opts.total != null) sub.append(h('span', null, `GE total ${n0(opts.total)}`));
+    if (opts.total != null) sub.append(h('span', 'ztot', `GE total ${n0(opts.total)}`));
     if (opts.next) sub.append(h('span', null, 'once bought'));
     if (sub.childNodes.length) z.append(sub);
     z.style.gridColumn = side === 'buy' ? '1' : '2';
     return z;
   };
-  const showTotal = ['BUY', 'SELL', 'CHANGE'].includes(r.verb) ? r.ge_total : null;
+  const showTotal = r.ge_total ?? null; // the total is ALWAYS shown, whatever the verb (KEEP, finished, ...)
   if (r.price != null) {
     zones.append(zone(r.side, r.price, { rp: r.verb === 'CHANGE', was: cp ? cp.from : null, total: showTotal }));
   }
-  if (r.side === 'buy' && r.then_sell != null) zones.append(zone('sell', r.then_sell, { next: true }));
+  if (r.side === 'buy' && r.then_sell != null) zones.append(zone('sell', r.then_sell, { next: true, total: r.then_total ?? null }));
   body.push(zones);
 
   const meta = h('div', 'ge-meta');

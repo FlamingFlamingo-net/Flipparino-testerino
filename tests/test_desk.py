@@ -974,3 +974,15 @@ class RefreshHelperTests(LedgerCase):
         with contextlib.redirect_stdout(buf):
             desk.cmd_wrap(argparse.Namespace())
         self.assertIn("Total profit", buf.getvalue())
+
+
+class CardTotalTests(unittest.TestCase):
+    def test_every_card_gets_a_total_and_buys_get_the_follow_up_sell_total(self):
+        s = {"cfg": {"tax_rate": 0.02}}
+        rows = [{"verb": "KEEP", "side": "buy", "item": "Bones", "qty": 1000, "price": 1000, "then_sell": 1100, "of": 1000},
+                {"verb": "KEEP", "side": "sell", "item": "Bones", "qty": 500, "price": 1100}]
+        desk.fill_totals(s, rows)
+        self.assertEqual(rows[0]["ge_total"], 1_000_000)
+        self.assertEqual(rows[0]["then_total"], 1_100_000 - 22_000)
+        self.assertEqual(rows[1]["ge_total"], 550_000 - 11_000)
+        self.assertNotIn("then_total", rows[1])

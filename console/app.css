@@ -191,3 +191,4 @@ body {
 .ge-check.bad { color: #ff5a4f; font-weight: 600; }
 .ge-num.warn { border-color: #ffd23f; box-shadow: 0 0 0 1px #ffd23f; }
 .ge-num.bad { border-color: #ff5a4f; box-shadow: 0 0 0 1px #ff5a4f; }
+.ge-zone .zs .ztot { font-weight: 700; color: #fff; }
