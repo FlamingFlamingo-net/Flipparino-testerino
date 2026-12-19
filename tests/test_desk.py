@@ -986,3 +986,12 @@ class CardTotalTests(unittest.TestCase):
         self.assertEqual(rows[0]["then_total"], 1_100_000 - 22_000)
         self.assertEqual(rows[1]["ge_total"], 550_000 - 11_000)
         self.assertNotIn("then_total", rows[1])
+
+
+class LimitSnapTests(unittest.TestCase):
+    def test_buy_limit_snaps_even_when_a_hair_over_the_item_budget(self):
+        # Uncut dragonstone: limit 10,000 @ 5,179 = 51.8m vs a 50m share: 9,600 became 10,000 by hand
+        self.assertEqual(desk.round_qty(9_600, 10_000, 50_000_000, 5_179, soft=True), 10_000)
+        self.assertEqual(desk.round_qty(9_600, 10_000, 50_000_000, 5_179), 9_600)  # cash-bound: never over
+        # but not when it is clearly over (more than 5 %)
+        self.assertLess(desk.round_qty(9_000, 10_000, 45_000_000, 5_179, soft=True), 10_000)

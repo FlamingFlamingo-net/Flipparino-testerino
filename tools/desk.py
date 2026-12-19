@@ -270,7 +270,7 @@ def ge_inputs(q: int, limit: int = 0) -> int:
 INPUT_WEIGHT = 35  # one GE input is worth a 1/35 (about 3 %) change of the size; keeps the rounding gentle
 
 
-def round_qty(q: int, limit: int, budget: float, price: float, step: int = 100) -> int:
+def round_qty(q: int, limit: int, budget: float, price: float, step: int = 100, soft: bool = False) -> int:
     """Buy quantity that costs the fewest GE inputs without moving the size much. Starts from whole hundreds
     (below 100: the number itself), never above the 4-hour limit or the cash, then looks within 11 % (15 % for
     the limit) for a number that is cheaper to enter: 2,000 (two +1K clicks), 5k, the limit (+Lim), 20 (two +10).
@@ -290,9 +290,10 @@ def round_qty(q: int, limit: int, budget: float, price: float, step: int = 100) 
     for k in range(1, 7):
         m = 10 ** k
         cands.update(range(-(-int(lo) // m) * m, int(hi) + 1, m))
-    if lim and abs(lim - r) <= 0.15 * lim:
-        cands.add(lim)
     cands = [c for c in cands if 1 <= c <= cap]
+    # the buy limit is one +Lim click: when the budget is the per-item share (soft=True, not the cash), allow 5 % over it
+    if lim and abs(lim - r) <= 0.15 * lim and soft and lim * price <= budget * 1.05:
+        cands.append(lim)
     if not cands:
         return int(r)
     return int(min(cands, key=lambda c: (ge_inputs(c, lim) + INPUT_WEIGHT * abs(c - r) / r, abs(c - r))))
@@ -530,7 +531,7 @@ def cmd_plan(args):
         if not big:
             return 0
         left = limit_state(s, it)[0]
-        qty = round_qty(int(min(big["qty"], left)), it["limit"], per, x["buy"])
+        qty = round_qty(int(min(big["qty"], left)), it["limit"], per, x["buy"], soft=per >= s["capital"] * cfg["max_item_share"] - 1)
         if qty <= old:
             return 0
         o["qty"] = qty
@@ -718,7 +719,7 @@ def cmd_plan(args):
                 qty = round_qty(x["qty"], it["limit"], per, x["buy"], step if x["qty"] >= step else x["ratio"])
                 est = x["profit_out"] * (qty // x["ratio"])
             else:
-                qty = round_qty(x["qty"], it["limit"], per, x["buy"])
+                qty = round_qty(x["qty"], it["limit"], per, x["buy"], soft=per >= s["capital"] * cfg["max_item_share"] - 1)
                 est = x["profit"] * qty
             if qty < 1 or est < cfg["min_profit"]:
                 continue
